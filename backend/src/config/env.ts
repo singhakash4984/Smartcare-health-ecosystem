@@ -5,6 +5,8 @@ const schema = z.object({
     PORT: z.coerce.number().int().positive().default(5000),
     MONGODB_URI: z.string().startsWith("mongodb"),
     CLIENT_URL: z.url(),
+    JWT_ACCESS_SECRET: z.string().min(32),
+    JWT_REFRESH_SECRET: z.string().min(32),
 });
 
 const parsed = schema.safeParse(process.env);

@@ -1,8 +1,11 @@
 import argon2 from "argon2";
 import { mongo } from "mongoose";
 import { AppError } from "../../utils/app-error.js";
+import { signAccessToken, signRefreshToken } from "../../utils/tokens.js";
 import { UserModel } from "../users/user.model.js";
-import type { RegisterInput } from "./auth.schema.js";
+import type { RegisterInput, LoginInput } from "./auth.schema.js";
+
+const dummyHash = await argon2.hash("dummy-password");
 
 export async function registerPatient({ name, email, password }: RegisterInput) {
     const passwordHash = await argon2.hash(password);
@@ -16,4 +19,21 @@ export async function registerPatient({ name, email, password }: RegisterInput) 
         }
         throw err;
     }
+}
+
+export async function loginUser({ email, password }: LoginInput) {
+    const user = await UserModel.findOne({ email }).select("+passwordHash");
+    const passwordOk = await argon2.verify(user?.passwordHash ?? dummyHash, password);
+
+    if(!user || !passwordOk || !user.isActive) {
+        throw new AppError(401, "Invalid email or password");
+    }
+
+    const authUser = { id: user.id as string, role: user.role };
+
+    return {
+        user: { id: authUser.id, name: user.name, email: user.email, role: user.role },
+        accessToken: await signAccessToken(authUser),
+        refreshToken: await signRefreshToken(authUser),
+    };
 }
