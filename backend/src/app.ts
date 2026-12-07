@@ -9,6 +9,7 @@ import { errorHandler, notFound } from "./middlewares/error.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { logger } from "./utils/logger.js";
+import { userRouter } from "./modules/users/user.routes.js";
 
 export const app = express();
 
@@ -29,6 +30,7 @@ app.use(cookieParser());
 
 app.use("/api/v1/health", healthRouter);
 app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/users", userRouter);
 
 app.use(notFound);
 app.use(errorHandler);
