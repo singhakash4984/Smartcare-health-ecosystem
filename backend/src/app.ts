@@ -1,7 +1,8 @@
+// src/app.ts
+import { randomUUID } from "node:crypto";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
-import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
 import { env } from "./config/env.js";
@@ -9,30 +10,68 @@ import { errorHandler, notFound } from "./middlewares/error.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { doctorRouter } from "./modules/doctors/doctor.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
-import { logger } from "./utils/logger.js";
 import { userRouter } from "./modules/users/user.routes.js";
+import { isDraining } from "./utils/lifecycle.js";
+import { logger } from "./utils/logger.js";
+import { limiter } from "./utils/rate-limit.js";
 
 export const app = express();
 
+// Hop count, never `true` (client-controlled X-Forwarded-For => spoofable limiter).
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
+
+const SAFE_REQUEST_ID = /^[\w-]{1,64}$/; // no newlines, spaces or control characters
+
 app.use(
-  pinoHttp({
-    logger,
-    serializers: {
-      req: (req) => ({ method: req.method, url: req.url }),
-      res: (res) => ({ statusCode: res.statusCode }),
-    },
-  }),
+    pinoHttp({
+        logger,
+        genReqId: (req, res) => {
+            const incoming = req.headers["x-request-id"];
+            const id =
+                typeof incoming === "string" && SAFE_REQUEST_ID.test(incoming) ? incoming : randomUUID();
+            res.setHeader("X-Request-Id", id);
+            return id;
+        },
+        autoLogging: { ignore: (req) => req.url?.startsWith("/api/v1/health") ?? false },
+        serializers: {
+            req: (req) => ({ id: req.id, method: req.method, url: req.url?.split("?")[0] }), // no query strings
+            res: (res) => ({ statusCode: res.statusCode }),
+        },
+    }),
 );
+
+// Health first: never rate-limited, never CORS-blocked. /ready must return 503 when draining.
+app.use("/api/v1/health", healthRouter);
+
+app.use((_req, res, next) => {
+    if (isDraining()) res.setHeader("Connection", "close");
+    res.setHeader("Cache-Control", "no-store"); // authenticated JSON must not be cached by shared proxies
+    next();
+});
+
 app.use(helmet());
-app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
-app.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 300 }));
+app.use(
+    cors({
+        origin: env.CLIENT_URL, // validated single origin in env.ts
+        credentials: true,
+        methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+        maxAge: 600,
+    }),
+);
+
+// Global budget only. Login, register and refresh limits live in auth.routes.ts.
+// In-memory store: real limit = replicas x 300. Swap to a Redis store before scaling out.
+app.use(limiter({ windowMs: 15 * 60 * 1000, limit: 300 }));
+
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 
-app.use("/api/v1/health", healthRouter);
+// TODO: app.use(csrfGuard); // after cookieParser, before routers. Still owed.
+
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/doctors", doctorRouter);
 app.use("/api/v1/users", userRouter);
+// TODO: appointments router, once the module exists.
 
 app.use(notFound);
 app.use(errorHandler);

@@ -1,20 +1,55 @@
 import { Router } from "express";
+import { rateLimit } from "express-rate-limit";
 import { authenticate } from "../../middlewares/auth.js";
 import { authorize } from "../../middlewares/authorize.js";
-import { getOne, list, upsertProfile } from "./doctor.controller.js";
-import { getOneScedule, putSchedule } from "./schedule.controller.js";
+import { selfOrAdmin } from "../../middlewares/ownership.js";
+import { validate } from "../../middlewares/validate.js";
+import { getDoctor, listDoctors, upsertProfile } from "./doctor.controller.js";
+import {
+    doctorParamsSchema,
+    listDoctorsQuerySchema,
+    scheduleBodySchema,
+    slotsQuerySchema,
+    upsertProfileSchema,
+} from "./doctor.schema.js";
+import { getSchedule, putSchedule } from "./schedule.controller.js";
 import { getSlots } from "./slot.controller.js";
-
 
 export const doctorRouter = Router();
 
-doctorRouter.use(authenticate);
+// Slot computation is the expensive read: its own, tighter budget.
+const slotsLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 30,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+});
 
-doctorRouter.get("/", list);
-doctorRouter.get("/:userId", getOne);
-doctorRouter.put("/:userId/profile", authorize("admin"), upsertProfile);
+doctorRouter.use(authenticate); // default-deny for everything below
 
-doctorRouter.get("/:userId/schedule", getOneScedule);
-doctorRouter.put("/:userId/schedule", authorize("admin", "doctor"), putSchedule);
+const params = validate({ params: doctorParamsSchema });
 
-doctorRouter.get("/:userId/slots", getSlots);
+doctorRouter.get("/", validate({ query: listDoctorsQuerySchema }), listDoctors);
+doctorRouter.get("/:userId", params, getDoctor);
+doctorRouter.put(
+    "/:userId/profile",
+    authorize("admin"),
+    validate({ params: doctorParamsSchema, body: upsertProfileSchema }),
+    upsertProfile,
+);
+
+doctorRouter.get("/:userId/schedule", params, getSchedule);
+doctorRouter.put(
+    "/:userId/schedule",
+    authorize("admin", "doctor"),                         // may this KIND of user call this?
+    validate({ params: doctorParamsSchema, body: scheduleBodySchema }), // validate before ownership
+    selfOrAdmin,                                          // may they touch THIS record?
+    putSchedule,
+);
+
+doctorRouter.get(
+    "/:userId/slots",
+    slotsLimiter,
+    validate({ params: doctorParamsSchema, query: slotsQuerySchema }),
+    getSlots,
+);
