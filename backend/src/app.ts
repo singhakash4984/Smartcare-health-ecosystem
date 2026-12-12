@@ -17,6 +17,9 @@ import { limiter } from "./utils/rate-limit.js";
 import { appointmentRouter } from "./modules/appointments/appointment.routes.js";
 import { csrfGuard } from "./middlewares/csrf.js";
 import { patientRouter } from "./modules/patients/patient.routes.js";
+import { consultationRouter } from "./modules/consultation/consultation.routes.js";
+import { billingRouter } from "./modules/billing/billing.routes.js";
+
 export const app = express();
 
 // Hop count, never `true` (client-controlled X-Forwarded-For => spoofable limiter).
@@ -74,6 +77,9 @@ app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/doctors", doctorRouter);
 app.use("/api/v1/users", userRouter);
 app.use("/api/v1/appointments", appointmentRouter);
-app.use("/api/v1/patients",patientRouter)
+app.use("/api/v1/patients",patientRouter) ;
+app.use("/api/v1/consultations", consultationRouter);
+app.use("/api/v1/invoices", billingRouter);
+
 app.use(notFound);
 app.use(errorHandler);

@@ -5,7 +5,8 @@ import { DoctorProfileModel } from "../modules/doctors/doctor.model.js";
 import { DoctorScheduleModel } from "../modules/doctors/schedule.model.js";
 import { PatientProfileModel } from "../modules/patients/patient.model.js";
 import { UserModel } from "../modules/users/user.model.js";
-
+import { PaymentModel, InvoiceModel } from "../modules/billing/billing.model.js";
+import { ConsultationModel } from "../modules/consultation/consultation.model.js";
 // Every model with an index MUST be listed. A test compares this with mongoose.modelNames().
 // Lives in its own file so importing it never starts a script.
 export const MODELS = [
@@ -16,4 +17,7 @@ export const MODELS = [
     RefreshSessionModel,
     PatientProfileModel,
     AuditLogModel,
+    ConsultationModel,
+    PaymentModel,
+    InvoiceModel,
 ];
