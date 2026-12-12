@@ -14,6 +14,7 @@ import { userRouter } from "./modules/users/user.routes.js";
 import { isDraining } from "./utils/lifecycle.js";
 import { logger } from "./utils/logger.js";
 import { limiter } from "./utils/rate-limit.js";
+import { appointmentRouter } from "./modules/appointments/appointment.routes.js";
 
 export const app = express();
 
@@ -71,7 +72,7 @@ app.use(cookieParser());
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/doctors", doctorRouter);
 app.use("/api/v1/users", userRouter);
-// TODO: appointments router, once the module exists.
+app.use("/api/v1/appointments", appointmentRouter);
 
 app.use(notFound);
 app.use(errorHandler);

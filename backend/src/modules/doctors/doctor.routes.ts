@@ -8,12 +8,12 @@ import { getDoctor, listDoctors, upsertProfile } from "./doctor.controller.js";
 import {
     doctorParamsSchema,
     listDoctorsQuerySchema,
-    scheduleBodySchema,
-    slotsQuerySchema,
     upsertProfileSchema,
 } from "./doctor.schema.js";
 import { getSchedule, putSchedule } from "./schedule.controller.js";
+import { upsertScheduleSchema } from "./schedule.schema.js";
 import { getSlots } from "./slot.controller.js";
+import { slotsQuerySchema } from "./slot.schema.js";
 
 export const doctorRouter = Router();
 
@@ -41,9 +41,9 @@ doctorRouter.put(
 doctorRouter.get("/:userId/schedule", params, getSchedule);
 doctorRouter.put(
     "/:userId/schedule",
-    authorize("admin", "doctor"),                         // may this KIND of user call this?
-    validate({ params: doctorParamsSchema, body: scheduleBodySchema }), // validate before ownership
-    selfOrAdmin,                                          // may they touch THIS record?
+    authorize("admin", "doctor"), // may this KIND of user call this?
+    validate({ params: doctorParamsSchema, body: upsertScheduleSchema }), // validate before ownership
+    selfOrAdmin, // may they touch THIS record?
     putSchedule,
 );
 

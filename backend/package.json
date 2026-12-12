@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/server.js",
-    "seed:admin": "tsx --env-file=.env src/scripts/seed-admin.ts"
+    "seed:admin": "tsx --env-file=.env src/scripts/seed-admin.ts",
+    "sync:indexes": "tsx --env-file=.env src/scripts/sync-indexes.ts"
   },
   "keywords": [],
   "author": "",

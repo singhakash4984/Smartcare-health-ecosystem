@@ -1,0 +1,43 @@
+import type { Request, RequestHandler } from "express";
+import {
+    appointmentParamsSchema,
+    bookAppointmentSchema,
+    listMyAppointmentsQuerySchema,
+} from "./appointment.schema.js";
+import * as service from "./appointment.service.js";
+
+function actorOf(req: Request) {
+    const actor = req.user;
+    if (!actor) throw new Error("appointment handler ran before authenticate(); fix route order");
+    return actor;
+}
+
+export const book: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const input = bookAppointmentSchema.parse(req.body);
+
+    // The patient is ALWAYS the logged-in user.
+    const appointment = await service.bookAppointment(actor.id, input);
+
+    req.log.info(
+        { userId: actor.id, appointmentId: appointment.id, doctorId: appointment.doctorId },
+        "appointment booked", // ids only: `reason` can hold health details and stays out of logs
+    );
+    res.status(201).json({ success: true, data: appointment });
+};
+
+export const listMine: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const query = listMyAppointmentsQuerySchema.parse(req.query);
+    res.json({ success: true, data: await service.listMyAppointments(actor, query) });
+};
+
+export const cancel: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const { id } = appointmentParamsSchema.parse(req.params);
+
+    const appointment = await service.cancelAppointment(actor, id);
+
+    req.log.info({ userId: actor.id, role: actor.role, appointmentId: id }, "appointment cancelled");
+    res.json({ success: true, data: appointment });
+};
