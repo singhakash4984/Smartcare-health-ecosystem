@@ -26,6 +26,7 @@ const appointmentSchema = new Schema(
 );
 
 // "HH:mm" strings compare correctly because TIME_RE guarantees zero-padded 24h form.
+// Runs on create() and save() only. insertMany and update operations bypass document hooks.
 appointmentSchema.pre("validate", function () {
     if (this.startTime && this.endTime && this.endTime <= this.startTime) {
         this.invalidate("endTime", "endTime must be after startTime");
@@ -48,6 +49,8 @@ appointmentSchema.index(
 // Listings. `_id` is in the key so the sort needs no blocking in-memory sort stage.
 appointmentSchema.index({ patientId: 1, date: -1, startTime: -1, _id: -1 });
 appointmentSchema.index({ doctorId: 1, date: -1, startTime: -1, _id: -1 });
+// resolveAccess: "does this doctor have a treating relationship with this patient?"
+appointmentSchema.index({ doctorId: 1, patientId: 1, status: 1 });
 
 export type Appointment = InferSchemaType<typeof appointmentSchema>;
 export const AppointmentModel = model("Appointment", appointmentSchema);

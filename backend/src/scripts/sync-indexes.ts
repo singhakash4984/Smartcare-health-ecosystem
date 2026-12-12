@@ -1,19 +1,11 @@
 import { connectDB, disconnectDB } from "../config/db.js";
 import { AppointmentModel } from "../modules/appointments/appointment.model.js";
-import { RefreshSessionModel } from "../modules/auth/refresh-session.model.js";
 import { DoctorProfileModel } from "../modules/doctors/doctor.model.js";
 import { DoctorScheduleModel } from "../modules/doctors/schedule.model.js";
+import { PatientProfileModel } from "../modules/patients/patient.model.js";
 import { UserModel } from "../modules/users/user.model.js";
 import { logger } from "../utils/logger.js";
-
-// Every model with an index MUST be listed. A test compares this list with mongoose.modelNames().
-export const MODELS = [
-    UserModel,
-    DoctorProfileModel,
-    DoctorScheduleModel,
-    AppointmentModel,
-    RefreshSessionModel,
-];
+import { MODELS } from "./models.js";
 
 const EXIT = { OK: 0, FAILED: 1, DUPLICATES: 2 } as const;
 
@@ -62,6 +54,15 @@ const PREFLIGHT: { name: string; run: () => Promise<unknown[]> }[] = [
         name: "doctorschedules.userId",
         run: () =>
             DoctorScheduleModel.aggregate([
+                { $group: { _id: "$userId", n: { $sum: 1 } } },
+                { $match: { n: { $gt: 1 } } },
+                { $limit: 20 },
+            ]),
+    },
+    {
+        name: "patientprofiles.userId",
+        run: () =>
+            PatientProfileModel.aggregate([
                 { $group: { _id: "$userId", n: { $sum: 1 } } },
                 { $match: { n: { $gt: 1 } } },
                 { $limit: 20 },
@@ -117,15 +118,13 @@ async function main(): Promise<number> {
     }
 }
 
-// Importing MODELS in a test must not run the script.
-if (process.argv[1]?.includes("sync-indexes")) {
-    main().then(
-        (code) => {
-            process.exitCode = code;
-        },
-        (err) => {
-            logger.fatal({ err }, "index sync crashed");
-            process.exitCode = EXIT.FAILED;
-        },
-    );
-}
+// Safe now: nothing imports this file, and MODELS lives in models.ts.
+main().then(
+    (code) => {
+        process.exitCode = code;
+    },
+    (err) => {
+        logger.fatal({ err }, "index sync crashed");
+        process.exitCode = EXIT.FAILED;
+    },
+);
