@@ -7,8 +7,15 @@ import { UserModel } from "../modules/users/user.model.js";
 import { logger } from "../utils/logger.js";
 import { MODELS } from "./models.js";
 import { ConsultationModel } from "../modules/consultation/consultation.model.js";
-import { PaymentModel, InvoiceModel } from "../modules/billing/billing.model.js";
-
+import {
+  PaymentModel,
+  InvoiceModel,
+} from "../modules/billing/billing.model.js";
+import {
+  MedicineModel,
+  DispenseModel,
+} from "../modules/pharmacy/pharmacy.model.js";
+import { LabOrderModel } from "../modules/lab/lab.model.js";
 
 const EXIT = { OK: 0, FAILED: 1, DUPLICATES: 2 } as const;
 
@@ -113,6 +120,38 @@ const PREFLIGHT: { name: string; run: () => Promise<unknown[]> }[] = [
         { $limit: 20 },
       ]),
   },
+  {
+    name: "medicines.nameLower",
+    run: () =>
+      MedicineModel.aggregate([
+        { $group: { _id: "$nameLower", n: { $sum: 1 } } },
+        { $match: { n: { $gt: 1 } } },
+        { $limit: 20 },
+      ]),
+  },
+  {
+    name: "dispenses.consultation_item",
+    run: () =>
+      DispenseModel.aggregate([
+        {
+          $group: {
+            _id: { c: "$consultationId", i: "$itemIndex" },
+            n: { $sum: 1 },
+          },
+        },
+        { $match: { n: { $gt: 1 } } },
+        { $limit: 20 },
+      ]),
+  },
+  {
+    name: "laborders.consultation_test",
+    run: () =>
+        LabOrderModel.aggregate([
+            { $group: { _id: { c: "$consultationId", t: "$testNameLower" }, n: { $sum: 1 } } },
+            { $match: { n: { $gt: 1 } } },
+            { $limit: 20 },
+        ]),
+},
 ];
 
 async function preflight(): Promise<boolean> {
