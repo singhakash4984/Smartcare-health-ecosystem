@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dateField, objectId, timeField } from "../../utils/schema.js";
 import { APPOINTMENT_STATUSES, REASON_MAX_LENGTH } from "./appointment.constants.js";
 
+// Digits only: Number("0x10") and Number("1e1") are valid JS but not valid page numbers.
 const intParam = z.string().regex(/^\d{1,6}$/, "Expected a whole number").transform(Number);
 
 export const bookAppointmentSchema = z.strictObject({
@@ -21,8 +22,11 @@ export const listMyAppointmentsQuerySchema = z
         page: intParam.pipe(z.number().int().min(1).max(500)).default(1),
         limit: intParam.pipe(z.number().int().min(1).max(50)).default(20),
     })
+    // String comparison is valid because dateField guarantees zero-padded YYYY-MM-DD.
+    .refine((q) => !q.from || !q.to || q.from <= q.to, {
+        path: ["to"],
+        message: "to must not be before from",
+    });
 
-    .refine((q) => !q.from || !q.to || q.from <= q.to, { path: ["to"], message: "to must not be before from" });
-
-export type bookAppointmentInput = z.infer<typeof bookAppointmentSchema>;
+export type BookAppointmentInput = z.infer<typeof bookAppointmentSchema>;
 export type ListMyAppointmentsQuery = z.infer<typeof listMyAppointmentsQuerySchema>;

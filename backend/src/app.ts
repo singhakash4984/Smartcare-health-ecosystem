@@ -15,6 +15,7 @@ import { isDraining } from "./utils/lifecycle.js";
 import { logger } from "./utils/logger.js";
 import { limiter } from "./utils/rate-limit.js";
 import { appointmentRouter } from "./modules/appointments/appointment.routes.js";
+import { csrfGuard } from "./middlewares/csrf.js";
 
 export const app = express();
 
@@ -67,7 +68,7 @@ app.use(limiter({ windowMs: 15 * 60 * 1000, limit: 300 }));
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 
-// TODO: app.use(csrfGuard); // after cookieParser, before routers. Still owed.
+app.use(csrfGuard) ;
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/doctors", doctorRouter);

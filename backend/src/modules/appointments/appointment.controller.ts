@@ -16,7 +16,7 @@ export const book: RequestHandler = async (req, res) => {
     const actor = actorOf(req);
     const input = bookAppointmentSchema.parse(req.body);
 
-    // The patient is ALWAYS the logged-in user.
+    // The patient is ALWAYS the logged-in user, never a body field.
     const appointment = await service.bookAppointment(actor.id, input);
 
     req.log.info(
