@@ -21,6 +21,9 @@ const appointmentSchema = new Schema(
         reason: { type: String, trim: true, maxlength: REASON_MAX_LENGTH },
         cancelledAt: { type: Date },
         cancelledBy: { type: Schema.Types.ObjectId, ref: "User" },
+        // Reschedule chain: set on the NEW appointment / on the OLD one, so it is traceable.
+        rescheduledFrom: { type: Schema.Types.ObjectId, ref: "Appointment", immutable: true },
+        rescheduledTo: { type: Schema.Types.ObjectId, ref: "Appointment" },
     },
     { timestamps: true, strict: "throw" },
 );

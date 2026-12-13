@@ -13,11 +13,14 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src",
     "test": "vitest run",
+    "format": "prettier --write src",
     "check": "npm run typecheck && npm run lint && npm test",
     "seed:admin": "tsx --env-file=.env src/scripts/seed-admin.ts",
     "seed:admin:prod": "node --env-file-if-exists=.env dist/scripts/seed-admin.js",
     "sync:indexes": "tsx --env-file=.env src/scripts/sync-indexes.ts",
-    "sync:indexes:prod": "node --env-file-if-exists=.env dist/scripts/sync-indexes.js"
+    "sync:indexes:prod": "node --env-file-if-exists=.env dist/scripts/sync-indexes.js",
+    "send:reminders": "tsx --env-file=.env src/scripts/send-reminders.ts",
+    "send:reminders:prod": "node --env-file-if-exists=.env dist/scripts/send-reminders.js"
   },
   "keywords": [],
   "author": "",

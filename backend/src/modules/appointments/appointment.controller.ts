@@ -3,6 +3,7 @@ import {
     appointmentParamsSchema,
     bookAppointmentSchema,
     listMyAppointmentsQuerySchema,
+    rescheduleAppointmentSchema,
 } from "./appointment.schema.js";
 import * as service from "./appointment.service.js";
 
@@ -40,4 +41,18 @@ export const cancel: RequestHandler = async (req, res) => {
 
     req.log.info({ userId: actor.id, role: actor.role, appointmentId: id }, "appointment cancelled");
     res.json({ success: true, data: appointment });
+};
+
+export const reschedule: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const { id } = appointmentParamsSchema.parse(req.params);
+    const input = rescheduleAppointmentSchema.parse(req.body);
+
+    const appointment = await service.rescheduleAppointment(actor, id, input);
+
+    req.log.info(
+        { userId: actor.id, appointmentId: id, newAppointmentId: appointment.id },
+        "appointment rescheduled",
+    );
+    res.status(201).json({ success: true, data: appointment }); // 201: a new appointment was created
 };

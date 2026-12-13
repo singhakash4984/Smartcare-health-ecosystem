@@ -2,7 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../../middlewares/auth.js";
 import { authorize } from "../../middlewares/authorize.js";
 import { limiter } from "../../utils/rate-limit.js";
-import { book, cancel, listMine } from "./appointment.controller.js";
+import { book, cancel, listMine, reschedule } from "./appointment.controller.js";
 
 export const appointmentRouter = Router();
 
@@ -12,7 +12,6 @@ const bookingLimiter = limiter({
     windowMs: 10 * 60 * 1000,
     limit: 10,
     keyGenerator: (req) => `book:${req.user?.id ?? "anon"}`,
-    // Option exists only in newer express-rate-limit: check `npm ls express-rate-limit`.
     validate: { keyGeneratorIpFallback: false },
 });
 
@@ -22,3 +21,5 @@ appointmentRouter.use(authenticate); // default-deny for everything below
 appointmentRouter.post("/", authorize("patient"), bookingLimiter, book);
 appointmentRouter.get("/my", authorize("patient", "doctor"), listMine);
 appointmentRouter.patch("/:id/cancel", authorize("patient", "doctor", "admin"), cancel);
+// Shares the booking budget: a move claims a slot exactly like a booking does.
+appointmentRouter.post("/:id/reschedule", authorize("patient"), bookingLimiter, reschedule);

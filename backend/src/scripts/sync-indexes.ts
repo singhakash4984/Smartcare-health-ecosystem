@@ -16,6 +16,7 @@ import {
   DispenseModel,
 } from "../modules/pharmacy/pharmacy.model.js";
 import { LabOrderModel } from "../modules/lab/lab.model.js";
+import { NotificationModel } from "../modules/notification/notification.model.js";
 
 const EXIT = { OK: 0, FAILED: 1, DUPLICATES: 2 } as const;
 
@@ -146,12 +147,26 @@ const PREFLIGHT: { name: string; run: () => Promise<unknown[]> }[] = [
   {
     name: "laborders.consultation_test",
     run: () =>
-        LabOrderModel.aggregate([
-            { $group: { _id: { c: "$consultationId", t: "$testNameLower" }, n: { $sum: 1 } } },
-            { $match: { n: { $gt: 1 } } },
-            { $limit: 20 },
-        ]),
-},
+      LabOrderModel.aggregate([
+        {
+          $group: {
+            _id: { c: "$consultationId", t: "$testNameLower" },
+            n: { $sum: 1 },
+          },
+        },
+        { $match: { n: { $gt: 1 } } },
+        { $limit: 20 },
+      ]),
+  },
+  {
+    name: "notifications.user_dedupe",
+    run: () =>
+      NotificationModel.aggregate([
+        { $group: { _id: { u: "$userId", k: "$dedupeKey" }, n: { $sum: 1 } } },
+        { $match: { n: { $gt: 1 } } },
+        { $limit: 20 },
+      ]),
+  },
 ];
 
 async function preflight(): Promise<boolean> {

@@ -5,6 +5,7 @@ import type { AuthUser } from "../../utils/tokens.js";
 import { AppointmentModel } from "../appointments/appointment.model.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { DoctorProfileModel } from "../doctors/doctor.model.js";
+import { notify } from "../notification/notification.service.js";
 import { InvoiceModel, PaymentModel, type Invoice, type Payment } from "./billing.model.js";
 import type { ListInvoicesQuery, RecordPaymentInput } from "./billing.schema.js";
 
@@ -84,6 +85,21 @@ export async function createInvoice(actor: AuthUser, appointmentId: string, requ
         view: "full",
         ...(requestId && { requestId }),
     });
+
+    // Best-effort: a failed notification must never fail (or undo) an invoice that already exists.
+    try {
+        await notify({
+            userId: String(appt.patientId),
+            type: "invoice.created",
+            title: "New invoice",
+            body: "A new invoice is available.", // generic on purpose: no amounts, no clinical text
+            ref: `invoice:${created._id}`,
+            dedupeKey: `invoice:${created._id}`,
+        });
+    } catch (err) {
+        logger.warn({ err, invoiceId: String(created._id) }, "notification failed");
+    }
+
     return toInvoice(created.toObject());
 }
 

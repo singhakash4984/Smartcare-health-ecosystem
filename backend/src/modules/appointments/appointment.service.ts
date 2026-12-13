@@ -1,11 +1,17 @@
 import type { Types } from "mongoose";
 import { AppError } from "../../utils/app-error.js";
 import { clinicNow, toMinutes } from "../../utils/clinic-time.js";
+import { logger } from "../../utils/logger.js";
 import type { AuthUser } from "../../utils/tokens.js";
 import { getFreeSlots } from "../doctors/slot.service.js";
+import { notify } from "../notification/notification.service.js";
 import { UserModel } from "../users/user.model.js";
 import { AppointmentModel, type Appointment } from "./appointment.model.js";
-import type { BookAppointmentInput, ListMyAppointmentsQuery } from "./appointment.schema.js";
+import type {
+    BookAppointmentInput,
+    ListMyAppointmentsQuery,
+    RescheduleAppointmentInput,
+} from "./appointment.schema.js";
 
 type AppointmentRow = Appointment & { _id: Types.ObjectId };
 
@@ -20,6 +26,7 @@ function toAppointment(a: AppointmentRow) {
         status: a.status,
         reason: a.reason ?? null,
         cancelledAt: a.cancelledAt ?? null,
+        rescheduledFrom: a.rescheduledFrom?.toString() ?? null,
         createdAt: a.createdAt,
     };
 }
@@ -33,6 +40,15 @@ const slotTaken = (cause?: unknown) =>
 
 const patientClash = (cause?: unknown) =>
     AppError.conflict("You already have an appointment at this time", { code: "PATIENT_SLOT_CLASH", cause });
+
+// Best-effort: a failed notification must never fail (or undo) the action that already happened.
+async function tryNotify(args: Parameters<typeof notify>[0]): Promise<void> {
+    try {
+        await notify(args);
+    } catch (err) {
+        logger.warn({ err, dedupeKey: args.dedupeKey }, "notification failed");
+    }
+}
 
 export async function bookAppointment(
     patientId: string,
@@ -122,7 +138,7 @@ function cancelScope(actor: AuthUser, id: string) {
         case "patient":
             return { _id: id, patientId: actor.id };
         case "doctor":
-            return { _id: id, doctorId: actor.id }; // your original compared actor.id to "doctor"
+            return { _id: id, doctorId: actor.id };
         default:
             throw AppError.forbidden(); // fail closed for every other role, present or future
     }
@@ -157,5 +173,115 @@ export async function cancelAppointment(actor: AuthUser, id: string, now: Date =
         });
     }
 
+    // Tell the other party (an admin cancel tells both). Generic text: no reason, no clinical data.
+    const recipients =
+        actor.id === String(updated.patientId)
+            ? [String(updated.doctorId)]
+            : actor.id === String(updated.doctorId)
+              ? [String(updated.patientId)]
+              : [String(updated.patientId), String(updated.doctorId)];
+    for (const userId of recipients) {
+        await tryNotify({
+            userId,
+            type: "appointment.cancelled",
+            title: "Appointment cancelled",
+            body: `The appointment on ${updated.date} at ${updated.startTime} was cancelled.`,
+            ref: `appointment:${updated._id}`,
+            dedupeKey: `cancel:${updated._id}`,
+        });
+    }
+
     return toAppointment(updated);
+}
+
+export async function rescheduleAppointment(
+    actor: AuthUser,
+    id: string,
+    input: RescheduleAppointmentInput,
+    now: Date = new Date(),
+) {
+    if (actor.role !== "patient") throw AppError.forbidden(); // fail closed
+
+    // Ownership lives in the QUERY: someone else's appointment doesn't exist for you.
+    const old = await AppointmentModel.findOne({ _id: id, patientId: actor.id }).lean();
+    if (!old) throw AppError.notFound("Appointment not found", { code: "APPOINTMENT_NOT_FOUND" });
+
+    if (old.status !== "booked") {
+        throw AppError.conflict(`A ${old.status} appointment cannot be rescheduled`, {
+            code: "NOT_RESCHEDULABLE",
+        });
+    }
+    const { date: today, minutes } = clinicNow(now);
+    if (old.date < today || (old.date === today && toMinutes(old.startTime) <= minutes)) {
+        throw AppError.conflict("This appointment has already started", { code: "APPOINTMENT_STARTED" });
+    }
+    if (input.date === old.date && input.startTime === old.startTime) {
+        throw AppError.badRequest("Choose a different time", { code: "SAME_SLOT" });
+    }
+
+    const patient = await UserModel.exists({ _id: actor.id, role: "patient", isActive: true });
+    if (!patient) throw AppError.unauthorized("Account not found or disabled", { code: "ACCOUNT_DISABLED" });
+
+    // Same doctor only. getFreeSlots also enforces the booking window and the schedule.
+    const { slots } = await getFreeSlots(String(old.doctorId), input.date, now);
+    const slot = slots.find((s) => s.start === input.startTime);
+    if (!slot) throw slotTaken();
+
+    // Friendly overlap pre-check, excluding the appointment being moved.
+    const clash = await AppointmentModel.exists({
+        _id: { $ne: old._id },
+        patientId: actor.id,
+        date: input.date,
+        status: "booked",
+        startTime: { $lt: slot.end },
+        endTime: { $gt: slot.start },
+    });
+    if (clash) throw patientClash();
+
+    // Step 1: claim the new slot. The unique indexes make a concurrent booker lose HERE.
+    let created;
+    try {
+        created = await AppointmentModel.create({
+            doctorId: old.doctorId,
+            patientId: old.patientId,
+            date: input.date,
+            startTime: slot.start,
+            endTime: slot.end,
+            rescheduledFrom: old._id,
+            ...(old.reason !== undefined && { reason: old.reason }),
+        });
+    } catch (err) {
+        if (isDuplicateKey(err)) throw err.keyPattern?.patientId ? patientClash(err) : slotTaken(err);
+        throw err;
+    }
+
+    // Step 2: release the old slot, conditionally, so a concurrent cancel can't be overwritten.
+    const released = await AppointmentModel.findOneAndUpdate(
+        { _id: old._id, patientId: actor.id, status: "booked" },
+        { $set: { status: "cancelled", cancelledAt: now, cancelledBy: actor.id, rescheduledTo: created._id } },
+        { returnDocument: "after", runValidators: true },
+    ).lean();
+
+    if (!released) {
+        try {
+            await AppointmentModel.deleteOne({ _id: created._id }); // undo step 1
+        } catch (err) {
+            // Two booked appointments for one patient: surface it for reconciliation.
+            logger.error({ err, appointmentId: String(created._id) }, "reschedule rollback failed");
+        }
+        throw AppError.conflict("Appointment was changed by someone else, reload and retry", {
+            code: "NOT_RESCHEDULABLE",
+        });
+    }
+
+    await tryNotify({
+        userId: String(old.doctorId),
+        type: "appointment.cancelled",
+        title: "Appointment moved",
+        body: `An appointment on ${old.date} at ${old.startTime} was moved to ${input.date} at ${slot.start}.`,
+        ref: `appointment:${created._id}`,
+        dedupeKey: `resched:${created._id}`,
+    });
+
+    return toAppointment(created.toObject());
 }

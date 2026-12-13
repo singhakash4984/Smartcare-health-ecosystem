@@ -23,6 +23,7 @@ import { auditRouter } from "./modules/audit/audit.routes.js";
 import { pharmacyRouter } from "./modules/pharmacy/pharmacy.routes.js";
 import { adminRouter } from "./modules/admin/admin.routes.js";
 import { labRouter } from "./modules/lab/lab.routes.js";
+import { notificationRouter } from "./modules/notification/notification.routes.js";
 
 export const app = express();
 
@@ -88,5 +89,6 @@ app.use("/api/v1/audit", auditRouter);
 app.use("/api/v1/pharmacy", pharmacyRouter);
 app.use("/api/v1/lab", labRouter);
 app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/notifications", notificationRouter);
 app.use(notFound);
 app.use(errorHandler);

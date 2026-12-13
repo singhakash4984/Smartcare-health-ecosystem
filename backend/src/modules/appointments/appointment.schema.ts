@@ -12,6 +12,12 @@ export const bookAppointmentSchema = z.strictObject({
     reason: z.string().trim().min(1).max(REASON_MAX_LENGTH).optional(),
 });
 
+// Same doctor only: changing doctor means cancel and rebook.
+export const rescheduleAppointmentSchema = z.strictObject({
+    date: dateField,
+    startTime: timeField,
+});
+
 export const appointmentParamsSchema = z.strictObject({ id: objectId });
 
 export const listMyAppointmentsQuerySchema = z
@@ -29,4 +35,5 @@ export const listMyAppointmentsQuerySchema = z
     });
 
 export type BookAppointmentInput = z.infer<typeof bookAppointmentSchema>;
+export type RescheduleAppointmentInput = z.infer<typeof rescheduleAppointmentSchema>;
 export type ListMyAppointmentsQuery = z.infer<typeof listMyAppointmentsQuerySchema>;
