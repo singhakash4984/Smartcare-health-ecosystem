@@ -5,8 +5,11 @@ import { limiter } from "../../utils/rate-limit.js";
 import {
     createInvoice,
     getInvoice,
+    getReceipt,
+    getSummary,
     listForPatient,
     listMine,
+    listPayments,
     recordPayment,
 } from "./billing.controller.js";
 
@@ -32,6 +35,14 @@ billingRouter.post("/", authorize("receptionist", "admin"), writeLimiter, create
 
 // Static paths BEFORE "/:id", or "mine" and "patient" would be parsed as ids.
 billingRouter.get("/mine", authorize("patient"), readLimiter, listMine);
+billingRouter.get("/summary", authorize("admin"), readLimiter, getSummary);
 billingRouter.get("/patient/:patientId", authorize("receptionist", "admin"), readLimiter, listForPatient);
 billingRouter.get("/:id", authorize("patient", "receptionist", "admin"), readLimiter, getInvoice);
+billingRouter.get("/:id/payments", authorize("patient", "receptionist", "admin"), readLimiter, listPayments);
 billingRouter.post("/:id/payments", authorize("receptionist", "admin"), writeLimiter, recordPayment);
+billingRouter.get(
+    "/:id/payments/:paymentId/receipt",
+    authorize("patient", "receptionist", "admin"),
+    readLimiter,
+    getReceipt,
+);

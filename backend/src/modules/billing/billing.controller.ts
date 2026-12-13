@@ -1,10 +1,12 @@
 import type { Request, RequestHandler } from "express";
 import {
     createInvoiceSchema,
+    financialSummaryQuerySchema,
     idempotencyKeySchema,
     invoiceParamsSchema,
     listInvoicesQuerySchema,
     patientParamsSchema,
+    paymentParamsSchema,
     recordPaymentSchema,
 } from "./billing.schema.js";
 import * as service from "./billing.service.js";
@@ -59,4 +61,23 @@ export const recordPayment: RequestHandler = async (req, res) => {
         success: true,
         data: { payment: result.payment, invoice: result.invoice },
     });
+};
+
+
+export const listPayments: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const { id } = invoiceParamsSchema.parse(req.params);
+    res.json({ success: true, data: await service.listPayments(actor, id, req.id as string) });
+};
+
+export const getReceipt: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const { id, paymentId } = paymentParamsSchema.parse(req.params);
+    res.json({ success: true, data: await service.getReceipt(actor, id, paymentId, req.id as string) });
+};
+
+export const getSummary: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const query = financialSummaryQuerySchema.parse(req.query);
+    res.json({ success: true, data: await service.getFinancialSummary(actor, query, req.id as string) });
 };

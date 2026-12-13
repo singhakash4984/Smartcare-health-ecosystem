@@ -22,6 +22,9 @@ export const AUDIT_ACTIONS = [
   "appointment.book.staff",
   "appointment.reschedule.staff",
   "appointment.cancel.staff",
+  "payment.list",
+  "receipt.read",
+  "finance.summary.read",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

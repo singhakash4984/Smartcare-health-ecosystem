@@ -27,6 +27,8 @@ const invoiceSchema = new Schema(
 // One invoice per appointment: this is the double-billing guard.
 invoiceSchema.index({ appointmentId: 1 }, { unique: true });
 invoiceSchema.index({ patientId: 1, createdAt: -1, _id: -1 });
+// Financial summary: invoices created in a date range.
+invoiceSchema.index({ createdAt: -1 });
 
 const paymentSchema = new Schema(
     {
@@ -44,6 +46,8 @@ const paymentSchema = new Schema(
 // The idempotency guard: the same key on the same invoice can exist exactly once.
 paymentSchema.index({ invoiceId: 1, idempotencyKey: 1 }, { unique: true });
 paymentSchema.index({ invoiceId: 1, createdAt: 1 });
+// Financial summary: payments received in a date range.
+paymentSchema.index({ createdAt: -1 });
 
 export type Invoice = InferSchemaType<typeof invoiceSchema>;
 export type Payment = InferSchemaType<typeof paymentSchema>;

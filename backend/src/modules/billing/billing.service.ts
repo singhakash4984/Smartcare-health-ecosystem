@@ -1,13 +1,16 @@
 import type { Types } from "mongoose";
 import { AppError } from "../../utils/app-error.js";
+import { addDays, clinicNow } from "../../utils/clinic-time.js";
 import { logger } from "../../utils/logger.js";
 import type { AuthUser } from "../../utils/tokens.js";
 import { AppointmentModel } from "../appointments/appointment.model.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { DoctorProfileModel } from "../doctors/doctor.model.js";
 import { notify } from "../notification/notification.service.js";
+import { UserModel } from "../users/user.model.js";
+import { CLINIC_NAME, PAYMENT_METHODS, SUMMARY_DEFAULT_DAYS } from "./billing.constants.js";
 import { InvoiceModel, PaymentModel, type Invoice, type Payment } from "./billing.model.js";
-import type { ListInvoicesQuery, RecordPaymentInput } from "./billing.schema.js";
+import type { FinancialSummaryQuery, ListInvoicesQuery, RecordPaymentInput } from "./billing.schema.js";
 
 type InvoiceRow = Invoice & { _id: Types.ObjectId };
 type PaymentRow = Payment & { _id: Types.ObjectId };
@@ -30,10 +33,20 @@ function toInvoice(i: InvoiceRow) {
     };
 }
 
+// Derived, not stored: the clinic-local day plus the tail of the payment id. No counter to keep
+// atomic, no extra field to migrate, and the same payment always prints the same number.
+// It is a human-friendly LABEL, not a key: two payments could in theory share a tail, so lookups
+// always go by payment id (the receipt URL), never by this number.
+function receiptNumber(p: PaymentRow) {
+    const day = clinicNow(p.createdAt).date.replaceAll("-", "");
+    return `RCPT-${day}-${p._id.toString().slice(-12).toUpperCase()}`;
+}
+
 function toPayment(p: PaymentRow) {
     return {
         id: p._id.toString(),
         invoiceId: p.invoiceId.toString(),
+        receiptNumber: receiptNumber(p),
         amountPaise: p.amountPaise,
         method: p.method,
         createdAt: p.createdAt,
@@ -248,4 +261,154 @@ export async function recordPayment(
     });
 
     return { payment: toPayment(payment.toObject()), invoice: toInvoice(updated), replayed: false as const };
+}
+
+
+// Same rule as getInvoice: staff see any invoice, a patient only their own. Callers answer a
+// "no" with 404, never 403, so an invoice id cannot be probed.
+const canReadInvoice = (actor: AuthUser, inv: InvoiceRow) =>
+    STAFF.has(actor.role) || (actor.role === "patient" && String(inv.patientId) === actor.id);
+
+export async function listPayments(actor: AuthUser, invoiceId: string, requestId?: string) {
+    const inv = await InvoiceModel.findById(invoiceId).lean();
+    if (!inv) throw invoiceNotFound();
+
+    const allowed = canReadInvoice(actor, inv);
+    await recordAudit({
+        actorId: actor.id,
+        actorRole: actor.role,
+        action: "payment.list",
+        subjectPatientId: String(inv.patientId),
+        outcome: allowed ? "allowed" : "denied",
+        ...(allowed && { view: "full" as const }),
+        ...(requestId && { requestId }),
+    });
+    if (!allowed) throw invoiceNotFound();
+
+    const payments = await PaymentModel.find({ invoiceId }).sort({ createdAt: 1, _id: 1 }).lean();
+    return { invoiceId, items: payments.map(toPayment) };
+}
+
+/**
+ * A printable record of ONE payment. The balance is computed from the payments up to and
+ * including this one, so an old receipt keeps showing what was true when it was issued.
+ */
+export async function getReceipt(actor: AuthUser, invoiceId: string, paymentId: string, requestId?: string) {
+    const inv = await InvoiceModel.findById(invoiceId).lean();
+    if (!inv) throw invoiceNotFound();
+
+    const allowed = canReadInvoice(actor, inv);
+    await recordAudit({
+        actorId: actor.id,
+        actorRole: actor.role,
+        action: "receipt.read",
+        subjectPatientId: String(inv.patientId),
+        outcome: allowed ? "allowed" : "denied",
+        ...(allowed && { view: "full" as const }),
+        ...(requestId && { requestId }),
+    });
+    if (!allowed) throw invoiceNotFound();
+
+    // The payment must belong to THIS invoice: another invoice's payment id is simply not found.
+    const payments = await PaymentModel.find({ invoiceId }).sort({ createdAt: 1, _id: 1 }).lean();
+    const at = payments.findIndex((p) => String(p._id) === paymentId);
+    const payment = payments[at];
+    if (!payment) throw AppError.notFound("Payment not found", { code: "PAYMENT_NOT_FOUND" });
+
+    const paidThrough = payments.slice(0, at + 1).reduce((sum, p) => sum + p.amountPaise, 0);
+
+    const people = await UserModel.find({ _id: { $in: [inv.patientId, inv.doctorId] } }).select("name").lean();
+    const nameOf = (id: Types.ObjectId) => people.find((u) => String(u._id) === String(id))?.name ?? null;
+
+    const balanceAfterPaise = inv.totalPaise - paidThrough;
+    return {
+        receiptNumber: receiptNumber(payment),
+        issuedAt: payment.createdAt,
+        clinic: CLINIC_NAME,
+        patient: { id: String(inv.patientId), name: nameOf(inv.patientId) },
+        doctor: { id: String(inv.doctorId), name: nameOf(inv.doctorId) },
+        invoice: { id: String(inv._id), description: inv.description, totalPaise: inv.totalPaise },
+        payment: { id: String(payment._id), amountPaise: payment.amountPaise, method: payment.method },
+        balanceAfterPaise,
+        paidInFull: balanceAfterPaise === 0,
+    };
+}
+
+const MS_PER_DAY = 86_400_000;
+// A clinic-local calendar day is [00:00, next 00:00) in +05:30. Asia/Kolkata has no DST,
+// so a fixed offset is exact. (Change this if the clinic ever moves timezone.)
+const dayStart = (date: string) => new Date(`${date}T00:00:00+05:30`);
+
+/** Money in, money outstanding, by method and by day. Admin only: this is the clinic's whole income. */
+export async function getFinancialSummary(actor: AuthUser, query: FinancialSummaryQuery, requestId?: string) {
+    if (actor.role !== "admin") throw AppError.forbidden(); // fail closed, whatever the router says
+
+    const to = query.to ?? clinicNow().date;
+    const from = query.from ?? addDays(to, -(SUMMARY_DEFAULT_DAYS - 1));
+    const range = { $gte: dayStart(from), $lt: new Date(dayStart(to).getTime() + MS_PER_DAY) };
+
+    await recordAudit({
+        actorId: actor.id,
+        actorRole: actor.role,
+        action: "finance.summary.read",
+        outcome: "allowed",
+        ...(requestId && { requestId }),
+    });
+
+    const [invoiceRows, paymentFacets, outstanding] = await Promise.all([
+        InvoiceModel.aggregate<{ _id: string; n: number; totalPaise: number }>([
+            { $match: { createdAt: range } },
+            { $group: { _id: "$status", n: { $sum: 1 }, totalPaise: { $sum: "$totalPaise" } } },
+        ]),
+        PaymentModel.aggregate<{
+            byMethod: { _id: string; n: number; amountPaise: number }[];
+            byDay: { _id: string; n: number; amountPaise: number }[];
+        }>([
+            { $match: { createdAt: range } },
+            {
+                $facet: {
+                    byMethod: [{ $group: { _id: "$method", n: { $sum: 1 }, amountPaise: { $sum: "$amountPaise" } } }],
+                    byDay: [
+                        {
+                            $group: {
+                                _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "Asia/Kolkata" } },
+                                n: { $sum: 1 },
+                                amountPaise: { $sum: "$amountPaise" },
+                            },
+                        },
+                        { $sort: { _id: 1 } },
+                    ],
+                },
+            },
+        ]),
+        // Everything still owed on open invoices, whenever they were created.
+        InvoiceModel.aggregate<{ _id: null; paise: number }>([
+            { $match: { status: "unpaid" } },
+            { $group: { _id: null, paise: { $sum: { $subtract: ["$totalPaise", "$paidPaise"] } } } },
+        ]),
+    ]);
+
+    const facets = paymentFacets[0] ?? { byMethod: [], byDay: [] };
+    const byStatus = Object.fromEntries(invoiceRows.map((r) => [r._id, r.n]));
+    const methods = Object.fromEntries(facets.byMethod.map((r) => [r._id, r]));
+
+    return {
+        from,
+        to,
+        invoices: {
+            count: invoiceRows.reduce((sum, r) => sum + r.n, 0),
+            billedPaise: invoiceRows.filter((r) => r._id !== "void").reduce((sum, r) => sum + r.totalPaise, 0),
+            byStatus: { unpaid: byStatus.unpaid ?? 0, paid: byStatus.paid ?? 0, void: byStatus.void ?? 0 },
+        },
+        collections: {
+            count: facets.byMethod.reduce((sum, r) => sum + r.n, 0),
+            collectedPaise: facets.byMethod.reduce((sum, r) => sum + r.amountPaise, 0),
+            // Every method is always present, so a chart never has to guess a missing key.
+            byMethod: Object.fromEntries(
+                PAYMENT_METHODS.map((m) => [m, { count: methods[m]?.n ?? 0, amountPaise: methods[m]?.amountPaise ?? 0 }]),
+            ),
+            byDay: facets.byDay.map((r) => ({ date: r._id, count: r.n, amountPaise: r.amountPaise })),
+        },
+        outstandingPaise: outstanding[0]?.paise ?? 0,
+    };
 }

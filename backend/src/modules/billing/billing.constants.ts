@@ -5,3 +5,11 @@ export const PAYMENT_METHODS = ["cash", "card", "upi"] as const;
 export const MAX_PAISE = 1_000_000_000;
 
 export const IDEMPOTENCY_KEY_RE = /^[\w-]{8,64}$/;
+
+
+// Printed on every receipt. Move to env/config when the clinic becomes configurable.
+export const CLINIC_NAME = "SmartCare";
+
+// Bounds the summary scan: an unbounded range over a growing payments collection is a slow query.
+export const SUMMARY_DEFAULT_DAYS = 30;
+export const SUMMARY_MAX_DAYS = 92;
