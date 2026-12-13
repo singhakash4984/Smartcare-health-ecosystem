@@ -19,6 +19,9 @@ export const AUDIT_ACTIONS = [
   "lab.order.list",
   "lab.queue.read",
   "lab.result.record",
+  "appointment.book.staff",
+  "appointment.reschedule.staff",
+  "appointment.cancel.staff",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

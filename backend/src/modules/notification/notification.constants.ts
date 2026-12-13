@@ -1,4 +1,5 @@
 export const NOTIFICATION_TYPES = [
+    "appointment.booked",
     "appointment.reminder",
     "appointment.cancelled",
     "lab.result.ready",

@@ -3,12 +3,15 @@ import { AppError } from "../../utils/app-error.js";
 import { clinicNow, toMinutes } from "../../utils/clinic-time.js";
 import { logger } from "../../utils/logger.js";
 import type { AuthUser } from "../../utils/tokens.js";
+import { recordAudit } from "../audit/audit.service.js";
 import { getFreeSlots } from "../doctors/slot.service.js";
 import { notify } from "../notification/notification.service.js";
 import { UserModel } from "../users/user.model.js";
 import { AppointmentModel, type Appointment } from "./appointment.model.js";
 import type {
     BookAppointmentInput,
+    BookForPatientInput,
+    ListAppointmentsQuery,
     ListMyAppointmentsQuery,
     RescheduleAppointmentInput,
 } from "./appointment.schema.js";
@@ -48,6 +51,42 @@ async function tryNotify(args: Parameters<typeof notify>[0]): Promise<void> {
     } catch (err) {
         logger.warn({ err, dedupeKey: args.dedupeKey }, "notification failed");
     }
+}
+
+// Staff view: no `reason` (free text that can hold health details), plus names so a
+// reception screen needs no second round trip. Reception sees demographics, never clinical detail.
+function toStaffAppointment(a: AppointmentRow, names: Map<string, string>) {
+    return {
+        id: a._id.toString(),
+        doctorId: a.doctorId.toString(),
+        doctorName: names.get(a.doctorId.toString()) ?? null,
+        patientId: a.patientId.toString(),
+        patientName: names.get(a.patientId.toString()) ?? null,
+        date: a.date,
+        startTime: a.startTime,
+        endTime: a.endTime,
+        status: a.status,
+        rescheduledFrom: a.rescheduledFrom?.toString() ?? null,
+        createdAt: a.createdAt,
+    };
+}
+
+const isStaff = (actor: AuthUser) => actor.role === "receptionist" || actor.role === "admin";
+
+// A staff member acting on a patient's appointment leaves an audit row. Awaited on purpose:
+// an action that cannot be recorded is an action we want to hear about (500), not hide.
+async function auditStaff(
+    actor: AuthUser,
+    action: "appointment.book.staff" | "appointment.reschedule.staff" | "appointment.cancel.staff",
+    patientId: string,
+) {
+    await recordAudit({
+        actorId: actor.id,
+        actorRole: actor.role,
+        action,
+        subjectPatientId: patientId,
+        outcome: "allowed",
+    });
 }
 
 export async function bookAppointment(
@@ -94,6 +133,15 @@ export async function bookAppointment(
             endTime: slot.end,
             ...(reason !== undefined && { reason }),
         });
+
+        await tryNotify({
+            userId: doctorId,
+            type: "appointment.booked",
+            title: "New appointment",
+            body: `A new appointment was booked on ${date} at ${slot.start}.`,
+            ref: `appointment:${created._id}`,
+            dedupeKey: `book:${created._id}`,
+        });
         return toAppointment(created.toObject());
     } catch (err) {
         if (isDuplicateKey(err)) {
@@ -102,6 +150,34 @@ export async function bookAppointment(
         }
         throw err;
     }
+}
+
+/**
+ * Reception books for a patient. Same rules as a patient booking (schedule, window, lead time,
+ * both double-booking guards): this only changes WHO may act and tells the patient about it.
+ */
+export async function bookForPatient(actor: AuthUser, input: BookForPatientInput, now: Date = new Date()) {
+    if (actor.role !== "receptionist") throw AppError.forbidden(); // fail closed
+
+    const { patientId, ...booking } = input;
+
+    // Staff are not the patient: a bad patient id is a 404 for them, never the patient-facing 401.
+    const patient = await UserModel.exists({ _id: patientId, role: "patient", isActive: true });
+    if (!patient) throw AppError.notFound("Patient not found", { code: "PATIENT_NOT_FOUND" });
+
+    const appointment = await bookAppointment(patientId, booking, now);
+
+    await tryNotify({
+        userId: patientId,
+        type: "appointment.booked",
+        title: "Appointment booked",
+        body: `An appointment was booked for you on ${appointment.date} at ${appointment.startTime}.`,
+        ref: `appointment:${appointment.id}`,
+        dedupeKey: `book:${appointment.id}`,
+    });
+    await auditStaff(actor, "appointment.book.staff", patientId);
+
+    return appointment;
 }
 
 export async function listMyAppointments(actor: AuthUser, query: ListMyAppointmentsQuery) {
@@ -130,10 +206,46 @@ export async function listMyAppointments(actor: AuthUser, query: ListMyAppointme
     return { items: rows.map(toAppointment), page, limit, total, totalPages: Math.ceil(total / limit) };
 }
 
+/** Clinic-wide list for reception and admin. Read-only, no `reason`, names included. */
+export async function listAppointments(actor: AuthUser, query: ListAppointmentsQuery) {
+    if (!isStaff(actor)) throw AppError.forbidden(); // fail closed
+
+    const { status, doctorId, patientId, from, to, page, limit } = query;
+    const filter = {
+        ...(status && { status }),
+        ...(doctorId && { doctorId }),
+        ...(patientId && { patientId }),
+        ...((from || to) && { date: { ...(from && { $gte: from }), ...(to && { $lte: to }) } }),
+    };
+
+    const [rows, total] = await Promise.all([
+        AppointmentModel.find(filter)
+            .sort({ date: -1, startTime: -1, _id: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .lean(),
+        AppointmentModel.countDocuments(filter),
+    ]);
+
+    // One query for every name on this page, not one per row. Only _id and name come back.
+    const ids = [...new Set(rows.flatMap((r) => [String(r.doctorId), String(r.patientId)]))];
+    const users = await UserModel.find({ _id: { $in: ids } }).select("name").lean();
+    const names = new Map(users.map((u) => [String(u._id), u.name]));
+
+    return {
+        items: rows.map((r) => toStaffAppointment(r, names)),
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+    };
+}
+
 // Ownership lives in the QUERY: someone else's appointment simply doesn't exist for you (404).
 function cancelScope(actor: AuthUser, id: string) {
     switch (actor.role) {
         case "admin":
+        case "receptionist": // clinic-wide: reception coordinates every doctor's day
             return { _id: id };
         case "patient":
             return { _id: id, patientId: actor.id };
@@ -191,6 +303,8 @@ export async function cancelAppointment(actor: AuthUser, id: string, now: Date =
         });
     }
 
+    if (isStaff(actor)) await auditStaff(actor, "appointment.cancel.staff", String(updated.patientId));
+
     return toAppointment(updated);
 }
 
@@ -200,10 +314,12 @@ export async function rescheduleAppointment(
     input: RescheduleAppointmentInput,
     now: Date = new Date(),
 ) {
-    if (actor.role !== "patient") throw AppError.forbidden(); // fail closed
+    // Patients move their own; reception moves anyone's. Every other role fails closed.
+    if (actor.role !== "patient" && actor.role !== "receptionist") throw AppError.forbidden();
+    const byStaff = actor.role === "receptionist";
 
-    // Ownership lives in the QUERY: someone else's appointment doesn't exist for you.
-    const old = await AppointmentModel.findOne({ _id: id, patientId: actor.id }).lean();
+    // Ownership lives in the QUERY: a patient's filter carries their own id.
+    const old = await AppointmentModel.findOne(byStaff ? { _id: id } : { _id: id, patientId: actor.id }).lean();
     if (!old) throw AppError.notFound("Appointment not found", { code: "APPOINTMENT_NOT_FOUND" });
 
     if (old.status !== "booked") {
@@ -219,8 +335,13 @@ export async function rescheduleAppointment(
         throw AppError.badRequest("Choose a different time", { code: "SAME_SLOT" });
     }
 
-    const patient = await UserModel.exists({ _id: actor.id, role: "patient", isActive: true });
-    if (!patient) throw AppError.unauthorized("Account not found or disabled", { code: "ACCOUNT_DISABLED" });
+    const patientId = String(old.patientId); // the PATIENT's id, whoever is acting
+    const patient = await UserModel.exists({ _id: patientId, role: "patient", isActive: true });
+    if (!patient) {
+        throw byStaff
+            ? AppError.notFound("Patient not found", { code: "PATIENT_NOT_FOUND" })
+            : AppError.unauthorized("Account not found or disabled", { code: "ACCOUNT_DISABLED" });
+    }
 
     // Same doctor only. getFreeSlots also enforces the booking window and the schedule.
     const { slots } = await getFreeSlots(String(old.doctorId), input.date, now);
@@ -230,7 +351,7 @@ export async function rescheduleAppointment(
     // Friendly overlap pre-check, excluding the appointment being moved.
     const clash = await AppointmentModel.exists({
         _id: { $ne: old._id },
-        patientId: actor.id,
+        patientId,
         date: input.date,
         status: "booked",
         startTime: { $lt: slot.end },
@@ -257,7 +378,7 @@ export async function rescheduleAppointment(
 
     // Step 2: release the old slot, conditionally, so a concurrent cancel can't be overwritten.
     const released = await AppointmentModel.findOneAndUpdate(
-        { _id: old._id, patientId: actor.id, status: "booked" },
+        { _id: old._id, patientId: old.patientId, status: "booked" },
         { $set: { status: "cancelled", cancelledAt: now, cancelledBy: actor.id, rescheduledTo: created._id } },
         { returnDocument: "after", runValidators: true },
     ).lean();
@@ -282,6 +403,18 @@ export async function rescheduleAppointment(
         ref: `appointment:${created._id}`,
         dedupeKey: `resched:${created._id}`,
     });
+    if (byStaff) {
+        // The patient did not ask for this move, so they hear about it.
+        await tryNotify({
+            userId: patientId,
+            type: "appointment.booked",
+            title: "Appointment moved",
+            body: `Your appointment on ${old.date} at ${old.startTime} was moved to ${input.date} at ${slot.start}.`,
+            ref: `appointment:${created._id}`,
+            dedupeKey: `resched:${created._id}`,
+        });
+        await auditStaff(actor, "appointment.reschedule.staff", patientId);
+    }
 
     return toAppointment(created.toObject());
 }

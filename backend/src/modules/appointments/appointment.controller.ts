@@ -2,6 +2,8 @@ import type { Request, RequestHandler } from "express";
 import {
     appointmentParamsSchema,
     bookAppointmentSchema,
+    bookForPatientSchema,
+    listAppointmentsQuerySchema,
     listMyAppointmentsQuerySchema,
     rescheduleAppointmentSchema,
 } from "./appointment.schema.js";
@@ -27,10 +29,34 @@ export const book: RequestHandler = async (req, res) => {
     res.status(201).json({ success: true, data: appointment });
 };
 
+export const bookForPatient: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const input = bookForPatientSchema.parse(req.body);
+
+    const appointment = await service.bookForPatient(actor, input);
+
+    req.log.info(
+        {
+            userId: actor.id,
+            role: actor.role,
+            patientId: appointment.patientId,
+            appointmentId: appointment.id,
+        },
+        "appointment booked by staff", // ids only: `reason` can hold health details
+    );
+    res.status(201).json({ success: true, data: appointment });
+};
+
 export const listMine: RequestHandler = async (req, res) => {
     const actor = actorOf(req);
     const query = listMyAppointmentsQuerySchema.parse(req.query);
     res.json({ success: true, data: await service.listMyAppointments(actor, query) });
+};
+
+export const listAll: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    const query = listAppointmentsQuerySchema.parse(req.query);
+    res.json({ success: true, data: await service.listAppointments(actor, query) });
 };
 
 export const cancel: RequestHandler = async (req, res) => {
