@@ -4,6 +4,8 @@ import { authenticate } from "../../middlewares/auth.js";
 import { authorize } from "../../middlewares/authorize.js";
 import { selfOrAdmin } from "../../middlewares/ownership.js";
 import { validate } from "../../middlewares/validate.js";
+import { limiter } from "../../utils/rate-limit.js";
+import { getDashboard } from "./dashboard.controller.js";
 import { getDoctor, listDoctors, upsertProfile } from "./doctor.controller.js";
 import {
     doctorParamsSchema,
@@ -26,6 +28,16 @@ const slotsLimiter = rateLimit({
 });
 
 doctorRouter.use(authenticate); // default-deny for everything below
+
+// "/me/dashboard" MUST come before "/:userId", or "me" is parsed as an id and fails validation.
+// Polled by the doctor's screen, so it gets its own per-user budget.
+const dashboardLimiter = limiter({
+    windowMs: 60_000,
+    limit: 30,
+    keyGenerator: (req) => `doctor-dashboard:${req.user?.id ?? "anon"}`,
+    validate: { keyGeneratorIpFallback: false },
+});
+doctorRouter.get("/me/dashboard", authorize("doctor"), dashboardLimiter, getDashboard);
 
 const params = validate({ params: doctorParamsSchema });
 
