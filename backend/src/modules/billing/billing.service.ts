@@ -260,6 +260,21 @@ export async function recordPayment(
         ...(requestId && { requestId }),
     });
 
+        // Best-effort, like the invoice notification: the money already moved, so a failed alert
+    // must not turn a successful payment into an error.
+    try {
+        await notify({
+            userId: String(inv.patientId),
+            type: "payment.received",
+            title: "Payment received",
+            body: "A payment was recorded on your invoice.", // generic on purpose: no amounts
+            ref: `invoice:${inv._id}`,
+            dedupeKey: `payment:${payment._id}`,
+        });
+    } catch (err) {
+        logger.warn({ err, paymentId: String(payment._id) }, "notification failed");
+    }
+
     return { payment: toPayment(payment.toObject()), invoice: toInvoice(updated), replayed: false as const };
 }
 

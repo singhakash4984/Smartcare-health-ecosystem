@@ -1,8 +1,10 @@
 import type { Types } from "mongoose";
 import { AppError } from "../../utils/app-error.js";
 import type { AuthUser } from "../../utils/tokens.js";
+import { logger } from "../../utils/logger.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { ConsultationModel } from "../consultation/consultation.model.js";
+import { notify } from "../notification/notification.service.js";
 import { LabOrderModel, type LabOrder } from "./lab.model.js";
 import type {
     CreateOrderInput,
@@ -246,5 +248,24 @@ export async function recordResults(
         view: "full",
         ...(requestId && { requestId }),
     });
+
+
+    // Tell the patient AND the ordering doctor. Best-effort: the results are already saved, so a
+    // failed alert must not fail the lab technician's request. Generic text: no test name, no values.
+    for (const userId of [String(updated.patientId), String(updated.doctorId)]) {
+        try {
+            await notify({
+                userId,
+                type: "lab.result.ready",
+                title: "Lab report ready",
+                body: "A lab report is ready to view.",
+                ref: `lab:${updated._id}`,
+                dedupeKey: `lab-ready:${updated._id}`,
+            });
+        } catch (err) {
+            logger.warn({ err, labOrderId: String(updated._id) }, "notification failed");
+        }
+    }
+
     return toOrder(updated, "lab");
 }

@@ -57,6 +57,7 @@ consultationSchema.index({ appointmentId: 1 }, { unique: true });
 consultationSchema.index({ patientId: 1, createdAt: -1, _id: -1 });
 // A doctor's own history for one patient.
 consultationSchema.index({ doctorId: 1, patientId: 1, createdAt: -1, _id: -1 });
+consultationSchema.index({ followUpDate: 1 }, { partialFilterExpression: { followUpDate: { $exists: true } } });
 
 export type Consultation = InferSchemaType<typeof consultationSchema>;
 export const ConsultationModel = model("Consultation", consultationSchema);
