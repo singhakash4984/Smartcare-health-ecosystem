@@ -14,7 +14,7 @@
 const CLINIC_TZ = "Asia/Kolkata";
 export const MINUTES_PER_DAY = 1440;
 
- const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 // Built once: construction is expensive. "h23" guarantees midnight is "00", never "24".

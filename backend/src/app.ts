@@ -14,6 +14,16 @@ import { userRouter } from "./modules/users/user.routes.js";
 import { isDraining } from "./utils/lifecycle.js";
 import { logger } from "./utils/logger.js";
 import { limiter } from "./utils/rate-limit.js";
+import { appointmentRouter } from "./modules/appointments/appointment.routes.js";
+import { csrfGuard } from "./middlewares/csrf.js";
+import { patientRouter } from "./modules/patients/patient.routes.js";
+import { consultationRouter } from "./modules/consultation/consultation.routes.js";
+import { billingRouter } from "./modules/billing/billing.routes.js";
+import { auditRouter } from "./modules/audit/audit.routes.js";
+import { pharmacyRouter } from "./modules/pharmacy/pharmacy.routes.js";
+import { adminRouter } from "./modules/admin/admin.routes.js";
+import { labRouter } from "./modules/lab/lab.routes.js";
+import { notificationRouter } from "./modules/notification/notification.routes.js";
 
 export const app = express();
 
@@ -66,12 +76,19 @@ app.use(limiter({ windowMs: 15 * 60 * 1000, limit: 300 }));
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 
-// TODO: app.use(csrfGuard); // after cookieParser, before routers. Still owed.
+app.use(csrfGuard) ;
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/doctors", doctorRouter);
 app.use("/api/v1/users", userRouter);
-// TODO: appointments router, once the module exists.
-
+app.use("/api/v1/appointments", appointmentRouter);
+app.use("/api/v1/patients",patientRouter) ;
+app.use("/api/v1/consultations", consultationRouter);
+app.use("/api/v1/invoices", billingRouter);
+app.use("/api/v1/audit", auditRouter);
+app.use("/api/v1/pharmacy", pharmacyRouter);
+app.use("/api/v1/lab", labRouter);
+app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/notifications", notificationRouter);
 app.use(notFound);
 app.use(errorHandler);
